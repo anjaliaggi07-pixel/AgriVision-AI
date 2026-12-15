@@ -1,12 +1,21 @@
 
 import streamlit as st
+import numpy as np
+import tensorflow as tf
 from PIL import Image
+from pathlib import Path
+import json
+from datetime import datetime
 
 st.set_page_config(
     page_title="AgriVision AI",
     page_icon="🌱",
     layout="wide"
 )
+
+BASE_DIR = Path(__file__).resolve().parent
+MODEL_PATH = BASE_DIR / "model" / "weighted_finetuned_mobilenetv2.keras"
+CONFIG_PATH = BASE_DIR / "model_config.json"
 
 st.markdown("""
 <style>
@@ -32,8 +41,49 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+
+@st.cache_resource
+def load_model():
+    if not MODEL_PATH.exists():
+        raise FileNotFoundError(
+            f"Model file not found: {MODEL_PATH}"
+        )
+    return tf.keras.models.load_model(
+        MODEL_PATH,
+        compile=False
+    )
+
+
+def load_config():
+    if not CONFIG_PATH.exists():
+        raise FileNotFoundError("model_config.json not found.")
+
+    with open(CONFIG_PATH, "r", encoding="utf-8") as file:
+        config = json.load(file)
+
+    return config
+
+
+def preprocess_image(image):
+    image = image.convert("RGB")
+    image = image.resize((224, 224))
+
+    image_array = np.array(
+        image,
+        dtype=np.float32
+    )
+
+    image_array = image_array / 127.5 - 1.0
+    image_array = np.expand_dims(image_array, axis=0)
+
+    return image_array
+
+
 if "history" not in st.session_state:
     st.session_state.history = []
+
+if "page" not in st.session_state:
+    st.session_state.page = "Home"
 
 with st.sidebar:
     st.title("🌱 AgriVision AI")
@@ -42,11 +92,20 @@ with st.sidebar:
 
     page = st.radio(
         "NAVIGATION",
-        ["Home", "Image Analysis", "Prediction History", "About Project"]
+        ["Home", "Image Analysis", "Prediction History", "About Project"],
+        index=[
+            "Home",
+            "Image Analysis",
+            "Prediction History",
+            "About Project"
+        ].index(st.session_state.page)
     )
+
+    st.session_state.page = page
 
     st.divider()
     st.caption("AI-powered agriculture platform")
+
 
 if page == "Home":
 
@@ -103,6 +162,7 @@ if page == "Home":
         st.session_state.page = "Image Analysis"
         st.rerun()
 
+
 elif page == "Image Analysis":
 
     st.title("🌿 Plant Image Analysis")
@@ -120,20 +180,99 @@ elif page == "Image Analysis":
         st.subheader("Uploaded Image")
         st.image(image, use_container_width=True)
 
-        st.info(
-            "Your image has been uploaded successfully. "
-            "The trained AI prediction model will be connected "
-            "in the next development stage."
-        )
+        if st.button("Analyze Plant Image", type="primary"):
+
+            try:
+                with st.spinner("AI model is analyzing your image..."):
+
+                    config = load_config()
+                    model = load_model()
+
+                    categories = config["output_categories"]
+                    thresholds = config["decision_thresholds"]
+
+                    input_image = preprocess_image(image)
+
+                    predictions = model.predict(
+                        input_image,
+                        verbose=0
+                    )[0]
+
+                    if len(predictions) != len(categories):
+                        raise ValueError(
+                            "Model output count does not match configuration."
+                        )
+
+                    st.session_state.latest_predictions = {
+                        category: float(score)
+                        for category, score in zip(categories, predictions)
+                    }
+
+                    st.session_state.latest_thresholds = thresholds
+
+                    st.session_state.history.append({
+                        "Date": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                        "Image": uploaded_file.name,
+                        **{
+                            category: f"{float(score) * 100:.2f}%"
+                            for category, score in zip(categories, predictions)
+                        }
+                    })
+
+                st.success("Image analysis completed!")
+
+            except Exception as error:
+                st.error(f"Prediction failed: {error}")
+
+        if "latest_predictions" in st.session_state:
+
+            st.subheader("📊 AI Prediction Results")
+
+            for category, score in st.session_state.latest_predictions.items():
+
+                threshold = float(
+                    st.session_state.latest_thresholds[category]
+                )
+
+                detected = score >= threshold
+
+                st.write(
+                    f"**{category}:** {score * 100:.2f}%"
+                )
+
+                st.progress(
+                    min(max(score, 0.0), 1.0)
+                )
+
+                if detected:
+                    st.success(
+                        f"{category} detected "
+                        f"(threshold: {threshold:.2f})"
+                    )
+                else:
+                    st.info(
+                        f"{category} not detected "
+                        f"(threshold: {threshold:.2f})"
+                    )
+
+            st.warning(
+                "AI predictions are model estimates, not a substitute "
+                "for expert agricultural diagnosis."
+            )
+
 
 elif page == "Prediction History":
 
     st.title("📊 Prediction History")
 
     if st.session_state.history:
-        st.dataframe(st.session_state.history)
+        st.dataframe(
+            st.session_state.history,
+            use_container_width=True
+        )
     else:
         st.info("No analysis records are available in this session yet.")
+
 
 elif page == "About Project":
 
@@ -142,15 +281,15 @@ elif page == "About Project":
     st.write("""
     AgriVision AI is an AI-based plant health analysis project.
 
-    The platform aims to help users identify plant health conditions
-    using computer vision and a trained deep learning model.
+    The platform uses computer vision and a trained MobileNetV2
+    deep learning model to analyse plant images.
 
-    **Planned capabilities:**
+    **Features:**
     - Plant image analysis
-    - AI-based health classification
+    - AI-based health predictions
+    - Confidence scores
     - Prediction history
     - Plant health insights
-    - Recommendations
     """)
 
 st.divider()
