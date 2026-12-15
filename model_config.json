@@ -1,0 +1,19 @@
+
+{
+  "model_name": "Fine-tuned MobileNetV2",
+  "input_shape": [224, 224, 3],
+  "input_value_range": [-1.0, 1.0],
+  "output_categories": [
+    "Healthy",
+    "Disease",
+    "Pest",
+    "Nutrient"
+  ],
+  "output_activation": "sigmoid",
+  "decision_thresholds": {
+    "Healthy": 0.40,
+    "Disease": 0.50,
+    "Pest": 0.25,
+    "Nutrient": 0.25
+  }
+}
